@@ -622,6 +622,11 @@ def evolve(*args, **changes):
        argument.
     .. versionchanged:: 24.1.0
        *inst* can't be passed as a keyword argument anymore.
+    .. versionchanged:: 26.2.0
+       Values of ``init=False`` attributes are copied from *inst* after the
+       new instance has been initialized. If *inst* does not have such an
+       attribute -- for example, an instance created by an older version of
+       the class -- the value created by the new initializer is kept.
     """
     try:
         (inst,) = args
@@ -641,7 +646,22 @@ def evolve(*args, **changes):
         if init_name not in changes:
             changes[init_name] = getattr(inst, attr_name)
 
-    return cls(**changes)
+    new = cls(**changes)
+
+    for a in attrs:
+        if a.init:
+            continue
+
+        try:
+            value = getattr(inst, a.name)
+        except AttributeError:
+            # Older instances may predate a field that exists on the current
+            # class; keep the default or post-init value on *new*.
+            continue
+
+        _OBJ_SETATTR(new, a.name, value)
+
+    return new
 
 
 class _ClassBuilder:

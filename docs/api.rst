@@ -302,7 +302,8 @@ All objects from ``attrs.filters`` are also available from ``attr.filters`` (it'
    This fact has several implications:
 
    * private attributes should be specified without the leading underscore, just like in ``__init__``.
-   * attributes with ``init=False`` can't be set with ``evolve``.
+   * attributes with ``init=False`` are copied from the original instance after
+     initialization; they still can't be passed as keyword changes.
    * the usual ``__init__`` validators will validate the new values.
 
 .. autofunction:: attrs.validate

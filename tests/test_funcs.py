@@ -800,6 +800,110 @@ class TestEvolve:
 
         assert evolve(C(1), a=2).a == 2
 
+    def test_preserves_non_init_attributes(self):
+        """
+        evolve() keeps runtime values of `init=False` fields.
+
+        Explicit changes still pass through the generated initializer, so
+        converters and validators run. The restored values are written with
+        ``object.__setattr__`` to bypass setattr hooks.
+        """
+        setattr_calls = []
+
+        def record_setattr(instance, attribute, value):
+            setattr_calls.append((attribute.name, value))
+            return value
+
+        @attr.s(on_setattr=record_setattr)
+        class ServerMessage:
+            message_id = attr.ib()
+            revision = attr.ib(converter=int, validator=instance_of(int))
+            version = attr.ib(init=False, default=1)
+            digest = attr.ib(init=False)
+
+            def __attrs_post_init__(self):
+                self.digest = f"{self.message_id}:{self.revision}"
+
+        original = ServerMessage("msg-1", "2")
+        assert original.revision == 2
+
+        object.__setattr__(original, "version", 7)
+        object.__setattr__(original, "digest", "audit-digest")
+
+        copied = evolve(
+            original,
+            message_id="msg-2",
+            revision="3",
+        )
+
+        assert copied.message_id == "msg-2"
+        assert copied.revision == 3
+        assert copied.version == 7
+        assert copied.digest == "audit-digest"
+        assert ("version", 7) not in setattr_calls
+        assert ("digest", "audit-digest") not in setattr_calls
+
+    def test_preserves_non_init_attributes_frozen_slots(self):
+        """
+        Restoring `init=False` fields works on frozen slotted classes.
+        """
+
+        @attr.s(frozen=True, slots=True)
+        class FrozenServerMessage:
+            message_id = attr.ib()
+            revision = attr.ib()
+            version = attr.ib(init=False, default=1)
+            digest = attr.ib(init=False)
+
+            def __attrs_post_init__(self):
+                object.__setattr__(
+                    self,
+                    "digest",
+                    f"{self.message_id}:{self.revision}",
+                )
+
+        original = FrozenServerMessage("msg-1", 2)
+        object.__setattr__(original, "version", 7)
+        object.__setattr__(original, "digest", "audit-digest")
+
+        copied = evolve(original, revision=3)
+
+        assert copied is not original
+        assert copied.message_id == "msg-1"
+        assert copied.revision == 3
+        assert copied.version == 7
+        assert copied.digest == "audit-digest"
+        assert "__dict__" not in dir(copied)
+        assert {"message_id", "revision", "version", "digest"} <= set(
+            FrozenServerMessage.__slots__
+        )
+
+        with pytest.raises(attr.exceptions.FrozenInstanceError):
+            copied.version = 8
+
+    def test_keeps_default_for_field_added_after_legacy_instance(self):
+        """
+        Missing `init=False` fields on an older instance keep new defaults.
+        """
+
+        @attr.s(slots=True)
+        class ServerMessage:
+            message_id = attr.ib()
+            revision = attr.ib()
+            audit_version = attr.ib(init=False, default="v2")
+
+        legacy = object.__new__(ServerMessage)
+        object.__setattr__(legacy, "message_id", "legacy")
+        object.__setattr__(legacy, "revision", 1)
+
+        assert not hasattr(legacy, "audit_version")
+
+        copied = evolve(legacy, revision=2)
+
+        assert copied.message_id == "legacy"
+        assert copied.revision == 2
+        assert copied.audit_version == "v2"
+
     def test_regression_attrs_classes(self):
         """
         evolve() can evolve fields that are instances of attrs classes.
